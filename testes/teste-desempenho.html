@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teste de desempenho - Lab de Física</title>
+<style>
+  body{font-family:system-ui,Segoe UI,Arial,sans-serif;max-width:920px;margin:24px auto;padding:0 16px;color:#1f2933;background:#fafafa}
+  h1{font-size:22px} h2{font-size:17px;margin:22px 0 8px}
+  label{display:block;margin-top:12px;font-weight:600;font-size:14px}
+  input,select{width:100%;padding:8px;font-size:14px;box-sizing:border-box}
+  input[type=checkbox]{width:auto} .linha{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  @media (max-width:640px){.linha{grid-template-columns:1fr}}
+  button{margin-top:14px;margin-right:8px;padding:10px 18px;font-size:15px;border:0;border-radius:6px;background:#1e7e34;color:#fff;cursor:pointer}
+  button.sec{background:#52606d} button.pare{background:#c0392b} button:disabled{opacity:.45;cursor:not-allowed}
+  table{border-collapse:collapse;width:100%;margin-top:8px;font-size:14px;background:#fff}
+  th,td{border:1px solid #d5d9de;padding:7px 9px;text-align:left} th{background:#eef1f4}
+  .aviso{background:#fff8e1;border:1px solid #f0d98c;padding:10px;border-radius:6px;font-size:14px}
+  .caixa{background:#fff;border:1px solid #d5d9de;border-radius:6px;padding:10px 12px;font-size:14px}
+  .ok{color:#1e7e34;font-weight:700} .ruim{color:#c0392b;font-weight:700} .inc{color:#b9770e;font-weight:700}
+  #barra{height:12px;background:#e4e7eb;border-radius:6px;overflow:hidden;margin-top:12px}
+  #barra div{height:100%;width:0;background:#1e7e34;transition:width .15s}
+  .hist{display:flex;align-items:flex-end;gap:6px;height:90px;margin-top:6px}
+  .hist div{flex:1;background:#3b82f6;min-height:2px;border-radius:3px 3px 0 0;position:relative}
+  .hist span{position:absolute;top:-16px;left:0;right:0;text-align:center;font-size:11px}
+  .rot{display:flex;gap:6px;font-size:11px;color:#52606d} .rot div{flex:1;text-align:center}
+  pre{white-space:pre-wrap;margin:0;font-size:12px;color:#52606d}
+</style>
+</head>
+<body>
+<h1>Teste de desempenho e concorrência</h1>
+<p class="aviso"><b>Leia antes:</b> este teste manda requisições <b>reais</b> ao seu Apps Script. Rode <b>fora do horário de uso</b> do laboratório.
+As gravações são avisos de teste (autor <code>bot-teste</code>) que o próprio teste apaga no fim. Cada requisição consome cota diária do Google;
+por isso há um teto de 600 por rodada. Comece pequeno (5 bots × 5 requisições).</p>
+
+<label for="url">Endereço do Apps Script (/exec)</label>
+<input id="url" value="" placeholder="https://script.google.com/macros/s/SEU_ID/exec">
+
+<div class="linha">
+  <div><label for="id">ID de professor (cenários com gravação)</label><input id="id" autocomplete="off"></div>
+  <div><label for="senha">Senha</label><input id="senha" type="password" autocomplete="off"></div>
+  <div><label for="cenario">Cenário</label>
+    <select id="cenario">
+      <option value="misto">Misto: leitura + gravação de aviso</option>
+      <option value="leitura">Só leitura (estudantes consultando)</option>
+      <option value="escrita">Só gravação (vários professores gravando)</option>
+      <option value="status">Mudar status (mesmo valor), 1 experimento</option>
+    </select></div>
+</div>
+<div class="linha">
+  <div><label for="bots">Bots (usuários simultâneos): <b id="vBots">5</b></label><input id="bots" type="range" min="1" max="30" value="5"></div>
+  <div><label for="reqs">Requisições por bot: <b id="vReqs">5</b></label><input id="reqs" type="range" min="1" max="30" value="5"></div>
+  <div><label for="pausa">Pausa entre requisições (ms): <b id="vPausa">0</b></label><input id="pausa" type="range" min="0" max="5000" step="100" value="0"></div>
+</div>
+<p class="caixa" id="estimativa"></p>
+<label><input type="checkbox" id="limpar" checked> Apagar os avisos de teste ao final</label>
+<label><input type="checkbox" id="confirma"> Entendo que isto usa o sistema real e consome cota; vou rodar fora do horário de uso.</label>
+<button id="go" disabled>Executar</button><button id="parar" class="pare" disabled>Parar</button><button id="faxina" class="sec">Só limpar avisos de teste</button>
+<div id="barra"><div></div></div>
+<p id="status" class="caixa" style="margin-top:10px">Pronto para executar.</p>
+
+<div id="saida" style="display:none">
+  <h2>Resumo</h2><table id="tResumo"><tbody></tbody></table>
+  <h2>Por tipo de operação</h2><table id="tOps"><thead><tr><th>Operação</th><th>Total</th><th>OK</th><th>Erros</th><th>Média</th><th>p50</th><th>p95</th><th>Máx.</th></tr></thead><tbody></tbody></table>
+  <h2>Erros por tipo</h2><table id="tErros"><tbody></tbody></table>
+  <h2>Distribuição das respostas</h2><div class="hist" id="hist"></div><div class="rot" id="rot"></div>
+  <h2>Integridade dos dados</h2><div class="caixa" id="integ">-</div>
+  <button id="csv" class="sec">Baixar resultados (CSV)</button>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let resultados = [], parar = false, emExecucao = false, ultimoCsv = '';
+
+const OPS = {
+  lerExp:   c => () => getJson(c.url, { tipo: 'Experimentos' }),
+  lerAvisos:c => () => getJson(c.url, { tipo: 'Avisos' }),
+  addAviso: (c, bot, k) => () => postJson(c.url, { tipo: 'Avisos', acao: 'adicionar', dados: { autor: 'bot-teste', texto: `bot-${c.run}-${bot}-${k}` }, token: c.token }),
+  status:   c => () => postJson(c.url, { tipo: 'Experimentos', acao: 'mudarStatus', dados: { linha: c.alvo.linha, status: c.alvo.status }, token: c.token })
+};
+const CENARIOS = {
+  leitura: k => (k % 2 === 0 ? 'lerExp' : 'lerAvisos'),
+  escrita: () => 'addAviso',
+  misto:   k => (k % 2 === 0 ? 'lerExp' : 'addAviso'),
+  status:  () => 'status'
+};
+const NOMES = { lerExp: 'Ler experimentos (GET)', lerAvisos: 'Ler avisos (GET)', addAviso: 'Gravar aviso (POST)', status: 'Mudar status (POST)' };
+
+async function getJson(url, params) {
+  const r = await fetch(url + '?' + new URLSearchParams(params));
+  return JSON.parse(await r.text());
+}
+async function postJson(url, corpo) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(corpo) });
+  return JSON.parse(await r.text());
+}
+async function medir(op, fn) {
+  const t0 = performance.now(); let ok = true, erro = '';
+  try { const r = await fn(); if (r && r.erro) { ok = false; erro = String(r.erro); } }
+  catch (e) { ok = false; erro = 'rede: ' + (e.message || e); }
+  return { op, ms: performance.now() - t0, ok, erro };
+}
+function classificaErro(e) {
+  if (/ocupado/i.test(e)) return 'Fila da trava cheia ("Sistema ocupado")';
+  if (/^rede/i.test(e)) return 'Falha de rede / servidor derrubou a chamada';
+  if (/Sess/i.test(e)) return 'Sessão inválida ou expirada';
+  if (/Muitos relatos|Muitas tentativas/i.test(e)) return 'Limite de tentativas';
+  return 'Outro: ' + e.slice(0, 80);
+}
+function pct(v, p) { if (!v.length) return 0; const s = [...v].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.ceil(p / 100 * s.length) - 1)]; }
+const fmt = ms => ms >= 1000 ? (ms / 1000).toFixed(2) + ' s' : Math.round(ms) + ' ms';
+
+function atualizaControles() {
+  const b = +$('bots').value, r = +$('reqs').value, p = +$('pausa').value;
+  $('vBots').textContent = b; $('vReqs').textContent = r; $('vPausa').textContent = p;
+  const total = b * r, sc = $('cenario').value, grava = sc !== 'leitura';
+  let msg = `Total desta rodada: <b>${total}</b> requisições (${b} bots × ${r}).` + (total > 600 ? ' <span class="ruim">Acima do teto de 600.</span>' : '');
+  if (grava && b > 12) msg += '<br><span class="inc">Atenção:</span> o servidor processa <b>uma gravação por vez</b> (trava). Com mais de ~12 bots gravando ao mesmo tempo, algumas esperas passam de 20 s e darão "Sistema ocupado". Isso é esperado, e é justamente o que o teste mede.';
+  $('estimativa').innerHTML = msg;
+  $('go').disabled = emExecucao || !$('confirma').checked || total > 600 || total < 1;
+}
+['bots', 'reqs', 'pausa', 'cenario', 'confirma'].forEach(i => $(i).addEventListener('input', atualizaControles));
+
+function status(t) { $('status').textContent = t; }
+function progresso(f, t) { $('barra').firstElementChild.style.width = (t ? 100 * f / t : 0) + '%'; }
+
+async function entrar(c) {
+  const id = $('id').value.trim().toUpperCase(), senha = $('senha').value;
+  if (!id || !senha) throw new Error('Informe ID e senha para este cenário.');
+  const r = await postJson(c.url, { tipo: 'Professores', acao: 'login', dados: { id, senha } });
+  if (!r.token) throw new Error(r.erro || 'Login recusado (confira ID e senha).');
+  c.token = r.token;
+}
+async function sair(c) { if (c.token) { try { await postJson(c.url, { tipo: 'Professores', acao: 'logout', dados: {}, token: c.token }); } catch (e) {} } }
+
+async function limparAvisos(c) {
+  status('Limpando avisos de teste…');
+  const avisos = await getJson(c.url, { tipo: 'Avisos' });
+  const alvo = (Array.isArray(avisos) ? avisos : []).filter(a => String(a.autor).trim() === 'bot-teste').map(a => a.linha).sort((a, b) => b - a);
+  let removidos = 0, falhas = 0;
+  for (const linha of alvo) { // de baixo para cima: o número das linhas de cima não muda
+    const r = await medir('remover', () => postJson(c.url, { tipo: 'Avisos', acao: 'remover', dados: { linha }, token: c.token }));
+    r.ok ? removidos++ : falhas++;
+  }
+  const depois = await getJson(c.url, { tipo: 'Avisos' });
+  const sobrando = (Array.isArray(depois) ? depois : []).filter(a => String(a.autor).trim() === 'bot-teste').length;
+  return { encontrados: alvo.length, removidos, falhas, sobrando };
+}
+
+async function executar() {
+  emExecucao = true; parar = false; resultados = []; atualizaControles();
+  $('parar').disabled = false; $('saida').style.display = 'none'; progresso(0, 1);
+  const c = { url: $('url').value.trim(), run: Date.now().toString(36) };
+  const sc = $('cenario').value, grava = sc !== 'leitura';
+  const bots = +$('bots').value, reqs = +$('reqs').value, pausa = +$('pausa').value, total = bots * reqs;
+  try {
+    if (grava) { status('Fazendo login…'); await entrar(c); }
+    if (sc === 'status') {
+      const exps = await postJson(c.url, { tipo: 'Experimentos', acao: 'ler', dados: {}, token: c.token });
+      if (!Array.isArray(exps) || !exps.length) throw new Error('Não consegui ler os experimentos.');
+      c.alvo = { linha: exps[0].linha, status: exps[0].status };
+    }
+    status(`Rodando ${total} requisições com ${bots} bot(s)…`);
+    const t0 = performance.now(); let feitos = 0;
+    await Promise.all(Array.from({ length: bots }, (_, b) => (async () => {
+      for (let k = 0; k < reqs && !parar; k++) {
+        const nome = CENARIOS[sc](k);
+        const r = await medir(nome, OPS[nome](c, b + 1, k + 1));
+        r.bot = b + 1; r.k = k + 1; r.t = (performance.now() - t0) / 1000;
+        resultados.push(r); feitos++; progresso(feitos, total);
+        status(`Rodando… ${feitos}/${total}`);
+        if (pausa) await sleep(pausa);
+      }
+    })()));
+    const dur = (performance.now() - t0) / 1000;
+    mostrar(dur, parar);
+    const temEscrita = resultados.some(r => r.op === 'addAviso');
+    let integ = 'Sem gravações nesta rodada: nada a verificar.';
+    if (temEscrita) {
+      status('Verificando integridade…');
+      const aceitos = resultados.filter(r => r.op === 'addAviso' && r.ok).length;
+      const lista = await getJson(c.url, { tipo: 'Avisos' });
+      const achados = (Array.isArray(lista) ? lista : []).filter(a => String(a.texto).startsWith('bot-' + c.run + '-')).length;
+      const cls = achados === aceitos ? 'ok' : (achados > aceitos ? 'inc' : 'ruim');
+      integ = `<span class="${cls}">Aceitos pelo servidor: ${aceitos} · encontrados na planilha: ${achados}.</span> ` +
+        (achados === aceitos ? 'Nenhuma gravação foi perdida.' :
+         achados > aceitos ? `${achados - aceitos} gravação(ões) chegou(aram) à planilha, mas a resposta se perdeu na rede (o aviso foi gravado mesmo assim).` :
+         `${aceitos - achados} gravação(ões) foi(ram) aceita(s) mas NÃO está(ão) na planilha: possível perda de dados, vale investigar.`);
+      if ($('limpar').checked) {
+        const l = await limparAvisos(c);
+        integ += `<br>Limpeza: ${l.removidos} de ${l.encontrados} avisos de teste removidos` + (l.falhas ? `, ${l.falhas} falha(s)` : '') + `; restam ${l.sobrando}.` + (l.sobrando ? ' <span class="ruim">Use "Só limpar avisos de teste".</span>' : '');
+      } else integ += '<br><span class="inc">Os avisos de teste foram mantidos; use "Só limpar avisos de teste" depois.</span>';
+    }
+    $('integ').innerHTML = integ;
+    status(parar ? 'Interrompido pelo usuário.' : 'Concluído.');
+  } catch (e) { status('Erro: ' + e.message); }
+  finally { await sair(c); emExecucao = false; $('parar').disabled = true; atualizaControles(); }
+}
+
+function linhaTabela(tb, celulas, cls) {
+  const tr = document.createElement('tr');
+  celulas.forEach((v, i) => { const td = document.createElement('td'); td.textContent = v; if (cls && cls[i]) td.className = cls[i]; tr.appendChild(td); });
+  tb.appendChild(tr);
+}
+function mostrar(dur, interrompido) {
+  $('saida').style.display = '';
+  const tot = resultados.length, ok = resultados.filter(r => r.ok).length, ms = resultados.map(r => r.ms);
+  const t1 = document.querySelector('#tResumo tbody'); t1.innerHTML = '';
+  const taxa = tot ? (100 * ok / tot).toFixed(1) : '0';
+  [['Duração da rodada', dur.toFixed(1) + ' s'], ['Requisições feitas', tot + (interrompido ? ' (interrompido)' : '')],
+   ['Sucesso', `${ok} (${taxa}%)`], ['Erros', String(tot - ok)], ['Vazão', (tot / Math.max(dur, 0.001)).toFixed(2) + ' req/s'],
+   ['Tempo de resposta: média / p50 / p95 / máx.', `${fmt(ms.reduce((a, b) => a + b, 0) / (ms.length || 1))} / ${fmt(pct(ms, 50))} / ${fmt(pct(ms, 95))} / ${fmt(Math.max(0, ...ms))}`]]
+    .forEach(l => linhaTabela(t1, l, ['', tot - ok && l[0] === 'Erros' ? 'ruim' : '']));
+  const t2 = document.querySelector('#tOps tbody'); t2.innerHTML = '';
+  Object.keys(NOMES).forEach(op => {
+    const v = resultados.filter(r => r.op === op); if (!v.length) return;
+    const m = v.map(r => r.ms), bons = v.filter(r => r.ok).length;
+    linhaTabela(t2, [NOMES[op], v.length, bons, v.length - bons, fmt(m.reduce((a, b) => a + b, 0) / m.length), fmt(pct(m, 50)), fmt(pct(m, 95)), fmt(Math.max(...m))]);
+  });
+  const t3 = document.querySelector('#tErros tbody'); t3.innerHTML = '';
+  const cont = {}; resultados.filter(r => !r.ok).forEach(r => { const k = classificaErro(r.erro); cont[k] = (cont[k] || 0) + 1; });
+  if (!Object.keys(cont).length) linhaTabela(t3, ['Nenhum erro', '0'], ['ok', 'ok']);
+  Object.entries(cont).forEach(([k, n]) => linhaTabela(t3, [k, n], ['ruim', 'ruim']));
+  const faixas = [[0, 1000, '<1s'], [1000, 2000, '1-2s'], [2000, 3000, '2-3s'], [3000, 5000, '3-5s'], [5000, 10000, '5-10s'], [10000, 20000, '10-20s'], [20000, 1e12, '>20s']];
+  const cont2 = faixas.map(f => ms.filter(x => x >= f[0] && x < f[1]).length), mx = Math.max(1, ...cont2);
+  $('hist').innerHTML = ''; $('rot').innerHTML = '';
+  cont2.forEach((n, i) => {
+    const d = document.createElement('div'); d.style.height = Math.max(3, 80 * n / mx) + 'px';
+    const s = document.createElement('span'); s.textContent = n; d.appendChild(s); $('hist').appendChild(d);
+    const r = document.createElement('div'); r.textContent = faixas[i][2]; $('rot').appendChild(r);
+  });
+  ultimoCsv = 'bot,requisicao,operacao,tempo_ms,ok,erro,t_segundos\n' + resultados.map(r =>
+    [r.bot, r.k, r.op, Math.round(r.ms), r.ok ? 1 : 0, '"' + r.erro.replace(/"/g, '""') + '"', r.t.toFixed(2)].join(',')).join('\n');
+}
+
+$('go').onclick = executar;
+$('parar').onclick = () => { parar = true; status('Parando após as requisições em andamento…'); };
+$('faxina').onclick = async () => {
+  if (emExecucao) return; emExecucao = true; atualizaControles();
+  const c = { url: $('url').value.trim() };
+  try { await entrar(c); const l = await limparAvisos(c); status(`Limpeza: ${l.removidos} de ${l.encontrados} removidos; restam ${l.sobrando}.`); }
+  catch (e) { status('Erro: ' + e.message); }
+  finally { await sair(c); emExecucao = false; atualizaControles(); }
+};
+$('csv').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([ultimoCsv], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'desempenho-lab-fisica.csv'; a.click();
+};
+atualizaControles();
+</script>
+</body>
+</html>
