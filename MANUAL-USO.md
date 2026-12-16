@@ -1,6 +1,6 @@
 # Manual de uso: professores e monitores
 
-Este manual mostra, passo a passo, como usar o painel do sistema de gerenciamento de acervo do laboratório. Para instalar o sistema, veja o [manual de instalação](MANUAL-IMPLANTACAO.md).
+Este manual mostra, passo a passo, como usar o painel do sistema de gerenciamento de acervo do laboratório. Para instalar o sistema, veja o [manual de instalação](MANUAL-INSTALACAO.md).
 
 ## 1. Entrar no painel
 

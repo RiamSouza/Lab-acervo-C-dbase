@@ -11,14 +11,14 @@ index.html, style.css, script.js   interface (GitHub Pages)
 Codigo.gs                          servidor (Google Apps Script)
 preencher_links.gs                 preenchimento em lote de links do Drive (opcional)
 testes/                            testes de segurança e de desempenho
-MANUAL-IMPLANTACAO.md              como instalar em outra instituição
+MANUAL-INSTALACAO.md              como instalar em outra instituição
 MANUAL-USO.md                      como usar o painel (professores e monitores)
 docs/SEGURANCA.md                  mecanismos de segurança e como testá-los
 ```
 
 ## Como usar
 
-- **Instituição que quer instalar o sistema:** leia o [Manual de implantação](MANUAL-IMPLANTACAO.md).
+- **Instituição que quer instalar o sistema:** leia o [Manual de instalação](MANUAL-INSTALACAO.md).
 - **Professor ou monitor:** leia o [Manual de uso](MANUAL-USO.md).
 
 ## Aviso
